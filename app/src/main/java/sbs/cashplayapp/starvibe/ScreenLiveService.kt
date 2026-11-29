@@ -10,8 +10,10 @@ import android.app.Service
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
@@ -43,6 +45,7 @@ class ScreenLiveService : Service() {
 
     private var mediaProjection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
+    private var imageReader: ImageReader? = null
     private var isMicEnabled: Boolean = true
     private var currentRoomId: String = ""
     private var currentWsUrl: String = ""
@@ -61,6 +64,7 @@ class ScreenLiveService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                startForegroundServiceSafe()
                 stopCapture()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
@@ -68,11 +72,14 @@ class ScreenLiveService : Service() {
             }
 
             ACTION_TOGGLE_MIC -> {
+                startForegroundServiceSafe()
                 isMicEnabled = intent.getBooleanExtra(EXTRA_MIC_ENABLED, true)
                 return START_STICKY
             }
 
             else -> {
+                startForegroundServiceSafe()
+
                 val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
                     ?: Activity.RESULT_CANCELED
 
@@ -89,12 +96,11 @@ class ScreenLiveService : Service() {
                 currentGameName = intent?.getStringExtra(EXTRA_GAME_NAME).orEmpty()
                 isMicEnabled = intent?.getBooleanExtra(EXTRA_MIC_ENABLED, true) ?: true
 
-                startForegroundServiceSafe()
-
                 if (resultCode == Activity.RESULT_OK && dataIntent != null) {
                     startProjection(resultCode, dataIntent)
                 } else {
                     stopCapture()
+                    stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                 }
                 return START_STICKY
@@ -185,13 +191,22 @@ class ScreenLiveService : Service() {
         val height = (metrics.heightPixels / 2).coerceAtLeast(640)
         val density = metrics.densityDpi
 
+        val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+        reader.setOnImageAvailableListener({ ir ->
+            try {
+                ir.acquireLatestImage()?.close()
+            } catch (_: Exception) {
+            }
+        }, Handler(Looper.getMainLooper()))
+        imageReader = reader
+
         virtualDisplay = projection.createVirtualDisplay(
             "StarVibeGameDisplay",
             width,
             height,
             density,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-            null,
+            reader.surface,
             null,
             null
         )
@@ -203,6 +218,12 @@ class ScreenLiveService : Service() {
         } catch (_: Exception) {
         }
         virtualDisplay = null
+
+        try {
+            imageReader?.close()
+        } catch (_: Exception) {
+        }
+        imageReader = null
 
         try {
             mediaProjection?.unregisterCallback(projectionCallback)

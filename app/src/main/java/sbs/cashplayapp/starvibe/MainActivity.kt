@@ -33,6 +33,7 @@ class MainActivity : AppCompatActivity() {
     private var pendingToken: String = ""
     private var pendingGameName: String = ""
     private var micEnabled: Boolean = true
+    private var screenServiceRunning: Boolean = false
 
     private val mediaPermissionsLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -50,27 +51,38 @@ class MainActivity : AppCompatActivity() {
     private val screenCaptureLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             if (result.resultCode == Activity.RESULT_OK && result.data != null) {
-                val serviceIntent = Intent(this, ScreenLiveService::class.java).apply {
-                    action = ScreenLiveService.ACTION_START
-                    putExtra(ScreenLiveService.EXTRA_RESULT_CODE, result.resultCode)
-                    putExtra(ScreenLiveService.EXTRA_DATA_INTENT, result.data)
-                    putExtra(ScreenLiveService.EXTRA_ROOM_ID, pendingRoomId)
-                    putExtra(ScreenLiveService.EXTRA_WS_URL, pendingWsUrl)
-                    putExtra(ScreenLiveService.EXTRA_TOKEN, pendingToken)
-                    putExtra(ScreenLiveService.EXTRA_GAME_NAME, pendingGameName)
-                    putExtra(ScreenLiveService.EXTRA_MIC_ENABLED, micEnabled)
+                try {
+                    val serviceIntent = Intent(this, ScreenLiveService::class.java).apply {
+                        action = ScreenLiveService.ACTION_START
+                        putExtra(ScreenLiveService.EXTRA_RESULT_CODE, result.resultCode)
+                        putExtra(ScreenLiveService.EXTRA_DATA_INTENT, result.data)
+                        putExtra(ScreenLiveService.EXTRA_ROOM_ID, pendingRoomId)
+                        putExtra(ScreenLiveService.EXTRA_WS_URL, pendingWsUrl)
+                        putExtra(ScreenLiveService.EXTRA_TOKEN, pendingToken)
+                        putExtra(ScreenLiveService.EXTRA_GAME_NAME, pendingGameName)
+                        putExtra(ScreenLiveService.EXTRA_MIC_ENABLED, micEnabled)
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        startForegroundService(serviceIntent)
+                    } else {
+                        startService(serviceIntent)
+                    }
+                    screenServiceRunning = true
+                    Toast.makeText(
+                        this,
+                        "Transmisión de juego activa. Abre tu juego.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                } catch (e: Exception) {
+                    screenServiceRunning = false
+                    Toast.makeText(
+                        this,
+                        "No se pudo iniciar la captura de pantalla: ${e.message ?: "error"}",
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    startForegroundService(serviceIntent)
-                } else {
-                    startService(serviceIntent)
-                }
-                Toast.makeText(
-                    this,
-                    "Transmisión de juego activa. Abre tu juego.",
-                    Toast.LENGTH_SHORT
-                ).show()
             } else {
+                screenServiceRunning = false
                 Toast.makeText(
                     this,
                     "Permiso de captura de pantalla cancelado.",
@@ -118,7 +130,10 @@ class MainActivity : AppCompatActivity() {
         webView.webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest) {
                 runOnUiThread {
-                    request.grant(request.resources)
+                    try {
+                        request.grant(request.resources)
+                    } catch (_: Exception) {
+                    }
                 }
             }
         }
@@ -179,9 +194,33 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun launchScreenCapturePrompt() {
-        val projectionManager =
-            getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        screenCaptureLauncher.launch(projectionManager.createScreenCaptureIntent())
+        try {
+            val projectionManager =
+                getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            screenCaptureLauncher.launch(projectionManager.createScreenCaptureIntent())
+        } catch (e: Exception) {
+            Toast.makeText(
+                this,
+                "Captura de pantalla no disponible: ${e.message ?: "error"}",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    private fun sendStopScreenService() {
+        if (!screenServiceRunning) return
+        screenServiceRunning = false
+        try {
+            val stopIntent = Intent(this, ScreenLiveService::class.java).apply {
+                action = ScreenLiveService.ACTION_STOP
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(stopIntent)
+            } else {
+                startService(stopIntent)
+            }
+        } catch (_: Exception) {
+        }
     }
 
     inner class StarVibeNativeBridge {
@@ -220,17 +259,25 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun setMicEnabled(enabled: Boolean) {
             micEnabled = enabled
-            val intent = Intent(this@MainActivity, ScreenLiveService::class.java).apply {
-                action = ScreenLiveService.ACTION_TOGGLE_MIC
-                putExtra(ScreenLiveService.EXTRA_MIC_ENABLED, enabled)
+            if (!screenServiceRunning) return
+            try {
+                val intent = Intent(this@MainActivity, ScreenLiveService::class.java).apply {
+                    action = ScreenLiveService.ACTION_TOGGLE_MIC
+                    putExtra(ScreenLiveService.EXTRA_MIC_ENABLED, enabled)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    startForegroundService(intent)
+                } else {
+                    startService(intent)
+                }
+            } catch (_: Exception) {
             }
-            startService(intent)
         }
 
         @JavascriptInterface
         fun stopGameLive() {
             runOnUiThread {
-                stopService(Intent(this@MainActivity, ScreenLiveService::class.java))
+                sendStopScreenService()
                 Toast.makeText(
                     this@MainActivity,
                     "Live de juego detenido.",
