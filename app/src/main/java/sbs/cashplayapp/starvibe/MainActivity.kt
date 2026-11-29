@@ -11,6 +11,8 @@ import android.os.Bundle
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -24,11 +26,21 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
 
+    private val appUrl = "https://starvibe.cashplayapp.sbs"
+
     private var pendingRoomId: String = ""
     private var pendingWsUrl: String = ""
     private var pendingToken: String = ""
     private var pendingGameName: String = ""
     private var micEnabled: Boolean = true
+
+    private val mediaPermissionsLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            webView.evaluateJavascript(
+                "if (window.StarVibeOnNativeMediaReady) window.StarVibeOnNativeMediaReady();",
+                null
+            )
+        }
 
     private val runtimePermissionsLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -79,13 +91,30 @@ class MainActivity : AppCompatActivity() {
             domStorageEnabled = true
             databaseEnabled = true
             mediaPlaybackRequiresUserGesture = false
-            cacheMode = WebSettings.LOAD_DEFAULT
+            cacheMode = WebSettings.LOAD_NO_CACHE
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            userAgentString = "$userAgentString StarVibeAndroid/1.0"
         }
 
         webView.addJavascriptInterface(StarVibeNativeBridge(), "StarVibeNative")
 
-        webView.webViewClient = WebViewClient()
+        webView.webViewClient = object : WebViewClient() {
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?
+            ) {
+                super.onReceivedError(view, request, error)
+                if (request?.isForMainFrame == true) {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Sin conexión con el servidor (${error?.description ?: "error de red"})",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+
         webView.webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest) {
                 runOnUiThread {
@@ -104,7 +133,24 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
-        webView.loadUrl("https://starvibe.cashplayapp.sbs")
+        webView.loadUrl(appUrl)
+    }
+
+    private fun ensureCameraAndMicPermissions() {
+        val needed = mutableListOf<String>()
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            needed.add(Manifest.permission.CAMERA)
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            needed.add(Manifest.permission.RECORD_AUDIO)
+        }
+        if (needed.isNotEmpty()) {
+            mediaPermissionsLauncher.launch(needed.toTypedArray())
+        }
     }
 
     private fun prepareAndRequestScreenLive(roomId: String, wsUrl: String, token: String) {
@@ -141,6 +187,23 @@ class MainActivity : AppCompatActivity() {
     inner class StarVibeNativeBridge {
         @JavascriptInterface
         fun isNativeApp(): Boolean = true
+
+        @JavascriptInterface
+        fun getBackendUrl(): String = appUrl
+
+        @JavascriptInterface
+        fun requestMediaPermissions() {
+            runOnUiThread {
+                ensureCameraAndMicPermissions()
+            }
+        }
+
+        @JavascriptInterface
+        fun reloadApp() {
+            runOnUiThread {
+                webView.loadUrl(appUrl)
+            }
+        }
 
         @JavascriptInterface
         fun startGameLive(roomId: String, wsUrl: String, token: String) {
