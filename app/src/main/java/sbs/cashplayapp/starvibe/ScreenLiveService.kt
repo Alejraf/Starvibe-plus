@@ -37,6 +37,7 @@ class ScreenLiveService : Service() {
         const val EXTRA_WS_URL = "WS_URL"
         const val EXTRA_TOKEN = "TOKEN"
         const val EXTRA_GAME_NAME = "GAME_NAME"
+        const val EXTRA_STREAM_TITLE = "STREAM_TITLE"
         const val EXTRA_MIC_ENABLED = "MIC_ENABLED"
 
         private const val CHANNEL_ID = "starvibe_game_live_channel"
@@ -51,6 +52,7 @@ class ScreenLiveService : Service() {
     private var currentWsUrl: String = ""
     private var currentToken: String = ""
     private var currentGameName: String = ""
+    private var currentStreamTitle: String = ""
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
@@ -70,31 +72,28 @@ class ScreenLiveService : Service() {
                 stopSelf()
                 return START_NOT_STICKY
             }
-
             ACTION_TOGGLE_MIC -> {
                 startForegroundServiceSafe()
                 isMicEnabled = intent.getBooleanExtra(EXTRA_MIC_ENABLED, true)
                 return START_STICKY
             }
-
             else -> {
                 startForegroundServiceSafe()
-
-                val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
-                    ?: Activity.RESULT_CANCELED
-
+                val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED) ?: Activity.RESULT_CANCELED
                 val dataIntent: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     intent?.getParcelableExtra(EXTRA_DATA_INTENT, Intent::class.java)
                 } else {
                     @Suppress("DEPRECATION")
                     intent?.getParcelableExtra(EXTRA_DATA_INTENT)
                 }
-
                 currentRoomId = intent?.getStringExtra(EXTRA_ROOM_ID).orEmpty()
                 currentWsUrl = intent?.getStringExtra(EXTRA_WS_URL).orEmpty()
                 currentToken = intent?.getStringExtra(EXTRA_TOKEN).orEmpty()
                 currentGameName = intent?.getStringExtra(EXTRA_GAME_NAME).orEmpty()
+                currentStreamTitle = intent?.getStringExtra(EXTRA_STREAM_TITLE).orEmpty()
                 isMicEnabled = intent?.getBooleanExtra(EXTRA_MIC_ENABLED, true) ?: true
+
+                startForegroundServiceSafe()
 
                 if (resultCode == Activity.RESULT_OK && dataIntent != null) {
                     startProjection(resultCode, dataIntent)
@@ -111,38 +110,20 @@ class ScreenLiveService : Service() {
     private fun startForegroundServiceSafe() {
         val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "StarVibe Live de Juegos",
-                NotificationManager.IMPORTANCE_LOW
-            )
+            val channel = NotificationChannel(CHANNEL_ID, "StarVibe Live de Juegos", NotificationManager.IMPORTANCE_LOW)
             manager.createNotificationChannel(channel)
         }
-
         val openAppIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
-        val openPendingIntent = PendingIntent.getActivity(
-            this,
-            0,
-            openAppIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val openPendingIntent = PendingIntent.getActivity(this, 0, openAppIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val stopIntent = Intent(this, ScreenLiveService::class.java).apply { action = ACTION_STOP }
+        val stopPendingIntent = PendingIntent.getService(this, 1, stopIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
-        val stopIntent = Intent(this, ScreenLiveService::class.java).apply {
-            action = ACTION_STOP
-        }
-        val stopPendingIntent = PendingIntent.getService(
-            this,
-            1,
-            stopIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val subtitle = if (currentGameName.isNotBlank()) {
-            "Transmitiendo $currentGameName"
-        } else {
-            "Transmitiendo pantalla en vivo"
+        val subtitle = when {
+            currentGameName.isNotBlank() -> "Transmitiendo $currentGameName"
+            currentStreamTitle.isNotBlank() -> currentStreamTitle
+            else -> "Transmitiendo pantalla en vivo"
         }
 
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
@@ -150,27 +131,17 @@ class ScreenLiveService : Service() {
             .setContentText(subtitle)
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setContentIntent(openPendingIntent)
-            .addAction(
-                android.R.drawable.ic_menu_close_clear_cancel,
-                "Finalizar live",
-                stopPendingIntent
-            )
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Finalizar live", stopPendingIntent)
             .setOngoing(true)
             .build()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val hasMicPermission = ContextCompat.checkSelfPermission(
-                this,
-                Manifest.permission.RECORD_AUDIO
-            ) == PackageManager.PERMISSION_GRANTED
-
+            val hasMicPermission = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
             val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && hasMicPermission) {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
             } else {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
             }
-
             startForeground(NOTIFICATION_ID, notification, serviceType)
         } else {
             startForeground(NOTIFICATION_ID, notification)
@@ -179,9 +150,7 @@ class ScreenLiveService : Service() {
 
     private fun startProjection(resultCode: Int, data: Intent) {
         stopCapture()
-
-        val projectionManager =
-            getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        val projectionManager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         val projection = projectionManager.getMediaProjection(resultCode, data) ?: return
         mediaProjection = projection
         projection.registerCallback(projectionCallback, Handler(Looper.getMainLooper()))
@@ -193,10 +162,7 @@ class ScreenLiveService : Service() {
 
         val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
         reader.setOnImageAvailableListener({ ir ->
-            try {
-                ir.acquireLatestImage()?.close()
-            } catch (_: Exception) {
-            }
+            try { ir.acquireLatestImage()?.close() } catch (_: Exception) {}
         }, Handler(Looper.getMainLooper()))
         imageReader = reader
 
@@ -213,23 +179,14 @@ class ScreenLiveService : Service() {
     }
 
     private fun stopCapture() {
-        try {
-            virtualDisplay?.release()
-        } catch (_: Exception) {
-        }
+        try { virtualDisplay?.release() } catch (_: Exception) {}
         virtualDisplay = null
-
-        try {
-            imageReader?.close()
-        } catch (_: Exception) {
-        }
+        try { imageReader?.close() } catch (_: Exception) {}
         imageReader = null
-
         try {
             mediaProjection?.unregisterCallback(projectionCallback)
             mediaProjection?.stop()
-        } catch (_: Exception) {
-        }
+        } catch (_: Exception) {}
         mediaProjection = null
     }
 
