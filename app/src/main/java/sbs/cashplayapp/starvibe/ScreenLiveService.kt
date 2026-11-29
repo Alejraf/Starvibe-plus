@@ -45,6 +45,8 @@ class ScreenLiveService : Service() {
     private var virtualDisplay: VirtualDisplay? = null
     private var isMicEnabled: Boolean = true
     private var currentRoomId: String = ""
+    private var currentWsUrl: String = ""
+    private var currentToken: String = ""
     private var currentGameName: String = ""
 
     private val projectionCallback = object : MediaProjection.Callback() {
@@ -60,6 +62,7 @@ class ScreenLiveService : Service() {
         when (intent?.action) {
             ACTION_STOP -> {
                 stopCapture()
+                stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -81,6 +84,8 @@ class ScreenLiveService : Service() {
                 }
 
                 currentRoomId = intent?.getStringExtra(EXTRA_ROOM_ID).orEmpty()
+                currentWsUrl = intent?.getStringExtra(EXTRA_WS_URL).orEmpty()
+                currentToken = intent?.getStringExtra(EXTRA_TOKEN).orEmpty()
                 currentGameName = intent?.getStringExtra(EXTRA_GAME_NAME).orEmpty()
                 isMicEnabled = intent?.getBooleanExtra(EXTRA_MIC_ENABLED, true) ?: true
 
@@ -89,6 +94,7 @@ class ScreenLiveService : Service() {
                 if (resultCode == Activity.RESULT_OK && dataIntent != null) {
                     startProjection(resultCode, dataIntent)
                 } else {
+                    stopCapture()
                     stopSelf()
                 }
                 return START_STICKY
@@ -138,7 +144,11 @@ class ScreenLiveService : Service() {
             .setContentText(subtitle)
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setContentIntent(openPendingIntent)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Finalizar live", stopPendingIntent)
+            .addAction(
+                android.R.drawable.ic_menu_close_clear_cancel,
+                "Finalizar live",
+                stopPendingIntent
+            )
             .setOngoing(true)
             .build()
 
