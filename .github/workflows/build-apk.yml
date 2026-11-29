@@ -41,3 +41,9 @@ jobs:
       - name: Compilar APK Debug
         run: gradle assembleDebug --stacktrace
         
+      - name: Subir APK Debug
+        uses: actions/upload-artifact@v4
+        with:
+          name: starvibe-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          
