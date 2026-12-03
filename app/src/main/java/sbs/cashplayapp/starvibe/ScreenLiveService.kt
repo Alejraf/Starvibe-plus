@@ -77,25 +77,32 @@ class ScreenLiveService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
+        if (intent == null) {
+            // Reinicio automatico del sistema sin datos: no se puede retomar, se cierra limpio.
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        when (intent.action) {
             ACTION_STOP -> {
                 stopStreamingAndSelf("stopped")
                 return START_NOT_STICKY
             }
             ACTION_SET_MIC -> {
+                if (!isRunning && liveKitRoom == null) { stopSelf(); return START_NOT_STICKY }
                 micEnabled = intent.getBooleanExtra(EXTRA_MIC_ENABLED, true)
                 serviceScope.launch {
                     try {
                         liveKitRoom?.localParticipant?.setMicrophoneEnabled(micEnabled)
                     } catch (_: Exception) {}
                 }
-                return START_STICKY
+                return START_NOT_STICKY
             }
             ACTION_OVERLAY_EVENT -> {
+                if (!isRunning) { stopSelf(); return START_NOT_STICKY }
                 val kind = intent.getStringExtra(EXTRA_EVENT_KIND) ?: "chat"
                 val text = intent.getStringExtra(EXTRA_EVENT_TEXT) ?: ""
                 if (text.isNotBlank()) showOverlayAlert(kind, text)
-                return START_STICKY
+                return START_NOT_STICKY
             }
             ACTION_START -> {
                 val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
@@ -111,24 +118,32 @@ class ScreenLiveService : Service() {
                 val title = intent.getStringExtra(EXTRA_STREAM_TITLE).orEmpty()
                 micEnabled = intent.getBooleanExtra(EXTRA_MIC_ENABLED, true)
 
-                if (resultCode != Activity.RESULT_OK || resultData == null || wsUrl.isBlank() || token.isBlank()) {
-                    emitState("error", "Faltan credenciales LiveKit o permiso de captura de pantalla.")
+                // Siempre entrar en primer plano ANTES de cualquier otra cosa (si no, Android cierra la app).
+                try {
+                    startForegroundCompat(
+                        buildNotification(
+                            if (gameName.isNotBlank()) "Transmitiendo $gameName en vivo"
+                            else if (title.isNotBlank()) title
+                            else "StarVibe Live • Pantalla en vivo"
+                        )
+                    )
+                } catch (t: Throwable) {
+                    Log.e(TAG, "startForeground fallo", t)
+                    emitState("error", "No se pudo iniciar el servicio de transmision: ${t.message}")
                     stopSelf()
                     return START_NOT_STICKY
                 }
 
-                startForegroundCompat(
-                    buildNotification(
-                        if (gameName.isNotBlank()) "Transmitiendo $gameName en vivo"
-                        else if (title.isNotBlank()) title
-                        else "StarVibe Live • Pantalla en vivo"
-                    )
-                )
+                if (resultCode != Activity.RESULT_OK || resultData == null || wsUrl.isBlank() || token.isBlank()) {
+                    emitState("error", "Faltan credenciales LiveKit o permiso de captura de pantalla.")
+                    stopStreamingAndSelf("error")
+                    return START_NOT_STICKY
+                }
 
                 startLiveKitScreenBroadcast(wsUrl, token, resultData)
             }
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     private fun startLiveKitScreenBroadcast(wsUrl: String, token: String, mediaProjectionData: Intent) {
@@ -153,7 +168,7 @@ class ScreenLiveService : Service() {
                 setupOverlayBannerIfPermitted()
                 showOverlayAlert("system", "🔴 EN VIVO • Abre tu juego ahora")
                 emitState("streaming", "Pantalla del juego transmitiendo en vivo")
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 Log.e(TAG, "Error en ScreenLiveService", e)
                 emitState("error", e.message ?: "Error al transmitir pantalla")
                 stopStreamingAndSelf("error")
