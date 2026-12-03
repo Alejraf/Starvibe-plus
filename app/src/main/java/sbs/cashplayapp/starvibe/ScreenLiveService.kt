@@ -26,12 +26,10 @@ import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import io.livekit.android.LiveKit
 import io.livekit.android.room.Room
-import io.livekit.android.events.RoomEvent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 class ScreenLiveService : Service() {
@@ -66,7 +64,6 @@ class ScreenLiveService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var liveKitRoom: Room? = null
-    private var eventsJob: Job? = null
     private var windowManager: WindowManager? = null
     private var overlayContainer: LinearLayout? = null
     private var isRunning = false
@@ -142,16 +139,6 @@ class ScreenLiveService : Service() {
                 liveKitRoom = room
 
                 room.connect(url = wsUrl, token = token)
-
-                // Si la sala se desconecta (red caida o el servidor cierra el live), se detiene el servicio.
-                eventsJob = serviceScope.launch {
-                    room.events.collect { event ->
-                        if (event is RoomEvent.Disconnected && isRunning) {
-                            emitState("error", "Se perdio la conexion con la sala.")
-                            stopStreamingAndSelf("error")
-                        }
-                    }
-                }
 
                 // API documentada de LiveKit: crea, inicia y publica la captura de pantalla.
                 room.localParticipant.setScreenShareEnabled(true, mediaProjectionData)
@@ -256,8 +243,6 @@ class ScreenLiveService : Service() {
     }
 
     private fun cleanupRoomOnly() {
-        eventsJob?.cancel()
-        eventsJob = null
         try { liveKitRoom?.disconnect() } catch (_: Exception) {}
         try { liveKitRoom?.release() } catch (_: Exception) {}
         liveKitRoom = null
