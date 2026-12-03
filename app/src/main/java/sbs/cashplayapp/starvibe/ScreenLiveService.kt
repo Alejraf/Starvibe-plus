@@ -26,12 +26,12 @@ import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import io.livekit.android.LiveKit
 import io.livekit.android.room.Room
-import io.livekit.android.room.track.LocalScreencastVideoTrack
-import io.livekit.android.room.track.screencapture.ScreenCaptureParams
+import io.livekit.android.events.RoomEvent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 class ScreenLiveService : Service() {
@@ -66,7 +66,7 @@ class ScreenLiveService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var liveKitRoom: Room? = null
-    private var screenTrack: LocalScreencastVideoTrack? = null
+    private var eventsJob: Job? = null
     private var windowManager: WindowManager? = null
     private var overlayContainer: LinearLayout? = null
     private var isRunning = false
@@ -143,23 +143,18 @@ class ScreenLiveService : Service() {
 
                 room.connect(url = wsUrl, token = token)
 
-                val captureParams = ScreenCaptureParams(
-                    mediaProjectionPermissionResultData = mediaProjectionData,
-                    onStop = {
-                        mainHandler.post {
-                            stopStreamingAndSelf("stopped")
+                // Si la sala se desconecta (red caida o el servidor cierra el live), se detiene el servicio.
+                eventsJob = serviceScope.launch {
+                    room.events.collect { event ->
+                        if (event is RoomEvent.Disconnected && isRunning) {
+                            emitState("error", "Se perdio la conexion con la sala.")
+                            stopStreamingAndSelf("error")
                         }
                     }
-                )
-
-                val track = room.localParticipant.createScreencastTrack(params = captureParams)
-                screenTrack = track
-                track.startCapture()
-
-                val published = room.localParticipant.publishVideoTrack(track)
-                if (!published) {
-                    throw IllegalStateException("No se pudo publicar el video de pantalla en la sala.")
                 }
+
+                // API documentada de LiveKit: crea, inicia y publica la captura de pantalla.
+                room.localParticipant.setScreenShareEnabled(true, mediaProjectionData)
 
                 try {
                     room.localParticipant.setMicrophoneEnabled(micEnabled)
@@ -261,8 +256,8 @@ class ScreenLiveService : Service() {
     }
 
     private fun cleanupRoomOnly() {
-        try { screenTrack?.stop() } catch (_: Exception) {}
-        screenTrack = null
+        eventsJob?.cancel()
+        eventsJob = null
         try { liveKitRoom?.disconnect() } catch (_: Exception) {}
         try { liveKitRoom?.release() } catch (_: Exception) {}
         liveKitRoom = null
@@ -296,7 +291,10 @@ class ScreenLiveService : Service() {
     private fun startForegroundCompat(notification: Notification) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val micGranted = androidx.core.content.ContextCompat.checkSelfPermission(
+                this, android.Manifest.permission.RECORD_AUDIO
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && micGranted) {
                 types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
             }
             startForeground(NOTIFICATION_ID, notification, types)

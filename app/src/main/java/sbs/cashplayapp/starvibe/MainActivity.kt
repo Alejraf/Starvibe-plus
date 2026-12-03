@@ -87,8 +87,9 @@ class MainActivity : AppCompatActivity() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val state = intent?.getStringExtra(ScreenLiveService.EXTRA_STATE) ?: return
             val detail = intent.getStringExtra(ScreenLiveService.EXTRA_DETAIL).orEmpty()
-            val safeDetail = detail.replace("'", "\'")
-            evaluateJs("window.StarVibeOnNativeGameLiveState && window.StarVibeOnNativeGameLiveState('$state', '$safeDetail');")
+            val st = org.json.JSONObject.quote(state)
+            val dt = org.json.JSONObject.quote(detail)
+            evaluateJs("window.StarVibeOnNativeGameLiveState && window.StarVibeOnNativeGameLiveState($st, $dt);")
         }
     }
 
